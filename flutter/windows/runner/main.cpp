@@ -66,6 +66,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   for (auto& argument : command_line_arguments) {
     argument.erase(argument.find_last_not_of(" \n\r\t"));
   }
+  const bool tray_open =
+      std::find(command_line_arguments.begin(), command_line_arguments.end(),
+                "--tray-open") != command_line_arguments.end();
 
   int args_len = 0;
   char** c_args = rustdesk_core_main(&args_len);
@@ -110,13 +113,13 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
       bool only_no_server =
           command_line_arguments.size() == 1 &&
           command_line_arguments[0] == "--no-server";
-      if (!command_line_arguments.empty() && !only_no_server) {
+      if (!command_line_arguments.empty() && !only_no_server && !tray_open) {
         // Remote-control/file-transfer/URL invocations must keep working; the
         // application lock protects the main window, not outbound sessions.
         DispatchToUniLinksDesktop(hwnd);
       } else {
-        // Clicking the shortcut while the main window is already visible must
-        // not prompt again. The lock applies when it was hidden to the tray.
+        // Gate only when the existing window is hidden/minimized. A tray
+        // click while the main window is already visible just focuses it.
         if ((!::IsWindowVisible(hwnd) || ::IsIconic(hwnd)) &&
             !EnsureMainWindowUnlocked(hInstance, hwnd)) {
           return EXIT_FAILURE;
@@ -154,8 +157,20 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     is_install_page = true;
   }
 
+  // Remove the runner-only marker before passing args to Dart.
+  command_line_arguments.erase(
+      std::remove(command_line_arguments.begin(), command_line_arguments.end(),
+                  "--tray-open"),
+      command_line_arguments.end());
   command_line_arguments.insert(command_line_arguments.end(), rust_args.begin(), rust_args.end());
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
+
+  // The previous UI process may have exited while the tray stayed alive. In
+  // that case there is no existing HWND to gate, so check before creating and
+  // showing the new main window.
+  if (tray_open && !EnsureMainWindowUnlocked(hInstance, nullptr)) {
+    return EXIT_FAILURE;
+  }
 
   FlutterWindow window(project);
 

@@ -95,11 +95,11 @@ fn make_tray() -> hbb_common::ResultType<()> {
         crate::platform::macos::handle_application_should_open_untitled_file();
         #[cfg(target_os = "windows")]
         {
-            // Do not use "start uni link" way, it may not work on some Windows, and pop out error
-            // dialog, I found on one user's desktop, but no idea why, Windows is shit.
-            // Use `run_me` instead.
-            // `allow_multiple_instances` in `flutter/windows/runner/main.cpp` allows only one instance without args.
-            crate::run_me::<&str>(vec![]).ok();
+            // --tray-open tells the runner that this is a tray restore. The
+            // app-lock gate runs there before either showing an existing
+            // hidden window or creating a new main window (the UI process may
+            // have exited while only the tray remained alive).
+            crate::run_me(vec!["--tray-open"]).ok();
         }
         #[cfg(target_os = "linux")]
         {

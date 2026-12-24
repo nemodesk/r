@@ -71,6 +71,10 @@ pub fn core_main() -> Option<Vec<String>> {
             }
             if arg == "--elevate" {
                 _is_elevate = true;
+            } else if arg == "--tray-open" {
+                // Consumed here. The Windows runner sees the raw command line
+                // and uses it to require the app-lock before creating a new
+                // main window when the previous UI process has exited.
             } else if arg == "--run-as-system" {
                 _is_run_as_system = true;
             } else if arg == "--quick_support" {
