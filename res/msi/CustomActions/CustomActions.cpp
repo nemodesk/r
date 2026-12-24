@@ -197,6 +197,97 @@ bool TerminateProcessesByNameW(LPCWSTR processName, LPCWSTR excludeParam)
     return processClosed;
 }
 
+// Remove only the local application-lock secret on a real uninstall.
+// Do not remove the whole config directory: server settings, address-book
+// cache and other user data have always survived uninstallation.
+UINT __stdcall RemoveAppLockConfig(
+    __in MSIHANDLE hInstall)
+{
+    HRESULT hr = S_OK;
+    DWORD er = ERROR_SUCCESS;
+
+    hr = WcaInitialize(hInstall, "RemoveAppLockConfig");
+    if (FAILED(hr)) {
+        return WcaFinalize(hr);
+    }
+
+    WCHAR params[2048] = {0};
+    DWORD paramsLen = sizeof(params) / sizeof(params[0]);
+    UINT msiResult = MsiGetPropertyW(hInstall, L"CustomActionData", params, &paramsLen);
+    if (msiResult != ERROR_SUCCESS) {
+        WcaLog(LOGMSG_STANDARD, "Failed to read CustomActionData: %u", msiResult);
+    } else {
+        // "<AppDataFolder>;<ProductName>". The runtime config directory is
+        // normally Rust-Desk, while the MSI product name can be customized.
+        LPWSTR appDataFolder = params;
+        LPWSTR productName = wcschr(params, L';');
+        if (productName == NULL) {
+            WcaLog(LOGMSG_STANDARD, "Invalid app lock CustomActionData: %ls", params);
+        } else {
+            productName[0] = L'\0';
+            productName += 1;
+
+            auto remove_from_profile = [](LPCWSTR profileRoot, LPCWSTR folderName) {
+                if (!profileRoot || !*profileRoot || !folderName || !*folderName) return;
+                WCHAR file[MAX_PATH] = {0};
+                if (SUCCEEDED(StringCchPrintfW(
+                        file, MAX_PATH,
+                        L"%ls%ls\\config\\app_lock.toml", profileRoot, folderName)) &&
+                    DeleteFileW(file)) {
+                    WcaLog(LOGMSG_STANDARD, "Removed app lock config: %ls", file);
+                }
+            };
+
+            remove_from_profile(appDataFolder, L"Rust-Desk");
+            remove_from_profile(appDataFolder, productName);
+
+            // The elevated MSI service may not have the interactive user's
+            // APPDATA. Enumerate local profiles as a fallback. This targets
+            // only the known app-specific file, not arbitrary profile data.
+            WIN32_FIND_DATAW data{};
+            WCHAR pattern[MAX_PATH] = {0};
+            if (SUCCEEDED(StringCchPrintfW(
+                    pattern, MAX_PATH,
+                    L"%SystemDrive%\\Users\\*"))) {
+                WCHAR expanded[MAX_PATH] = {0};
+                DWORD expandedLen =
+                    ExpandEnvironmentStringsW(pattern, expanded, MAX_PATH);
+                if (expandedLen > 0 && expandedLen < MAX_PATH) {
+                    HANDLE find = FindFirstFileW(expanded, &data);
+                    if (find != INVALID_HANDLE_VALUE) {
+                        do {
+                            if ((data.dwFileAttributes &
+                                 FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+                                wcscmp(data.cFileName, L".") == 0 ||
+                                wcscmp(data.cFileName, L"..") == 0) {
+                                continue;
+                            }
+                            WCHAR profile[MAX_PATH] = {0};
+                            if (SUCCEEDED(StringCchPrintfW(
+                                    profile, MAX_PATH,
+                                    L"%SystemDrive%\\Users\\%ls\\AppData\\Roaming\\",
+                                    data.cFileName))) {
+                                WCHAR fullProfile[MAX_PATH] = {0};
+                                DWORD n = ExpandEnvironmentStringsW(
+                                    profile, fullProfile, MAX_PATH);
+                                if (n > 0 && n < MAX_PATH) {
+                                    remove_from_profile(fullProfile, L"Rust-Desk");
+                                    remove_from_profile(fullProfile, productName);
+                                }
+                            }
+                        } while (FindNextFileW(find, &data));
+                        FindClose(find);
+                    }
+                }
+            }
+        }
+    }
+
+    // Leftover user profiles must never make uninstallation fail.
+    er = ERROR_SUCCESS;
+    return WcaFinalize(er);
+}
+
 UINT __stdcall TerminateProcesses(
     __in MSIHANDLE hInstall)
 {

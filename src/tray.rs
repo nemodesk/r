@@ -157,6 +157,10 @@ fn make_tray() -> hbb_common::ResultType<()> {
 
         if let Ok(event) = menu_channel.try_recv() {
             if event.id == quit_i.id() {
+                #[cfg(windows)]
+                if !crate::app_lock::ensure_unlocked(0, &crate::get_app_name()) {
+                    return;
+                }
                 /* failed in windows, seems no permission to check system process
                 if !crate::check_process("--server", false) {
                     *control_flow = ControlFlow::Exit;

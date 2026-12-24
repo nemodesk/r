@@ -27,6 +27,7 @@ import 'package:url_launcher/url_launcher_string.dart';
 
 import '../../common/widgets/dialog.dart';
 import '../../common/widgets/login.dart';
+import 'package:flutter_hbb/utils/app_lock.dart';
 import 'package:flutter_hbb/utils/http_service.dart' as http;
 
 const double _kTabWidth = 200;
@@ -420,6 +421,7 @@ class _GeneralState extends State<_General> {
         if (!isWeb) audio(context),
         if (!isWeb) record(context),
         if (!isWeb) WaylandCard(),
+        if (isWindows) appLock(context),
         other()
       ],
     ).marginOnly(bottom: _kListViewBottomMargin);
@@ -471,6 +473,69 @@ class _GeneralState extends State<_General> {
             }();
           }, enabled: serviceBtnEnabled.value))
     ]);
+  }
+
+  Widget appLock(BuildContext context) {
+    final native = AppLockNative.instance;
+    bool enabled = native.isEnabled;
+    return StatefulBuilder(builder: (context, setCardState) {
+      Future<void> refresh() async {
+        setCardState(() => enabled = native.isEnabled);
+        setState(() {});
+      }
+
+      Future<void> enableOrChange() async {
+        final changed = await showAppLockPasswordDialog(
+          context,
+          requireCurrent: enabled,
+        );
+        if (changed == true) await refresh();
+      }
+
+      Future<void> disable() async {
+        final changed = await showAppLockDisableDialog(context);
+        if (changed == true) await refresh();
+      }
+
+      return _Card(title: 'App lock', children: [
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(translate('Open main window and quit require password')),
+                  const SizedBox(height: 4),
+                  Text(
+                    translate(
+                        'When forgotten, uninstall and reinstall. Uninstall clears the local lock password.'),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+            Switch(
+              value: enabled,
+              onChanged: (value) async {
+                if (value) {
+                  await enableOrChange();
+                } else {
+                  await disable();
+                }
+              },
+            ),
+          ],
+        ),
+        if (enabled)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: enableOrChange,
+              child: Text(translate('Change app lock password')),
+            ),
+          ),
+      ]);
+    });
   }
 
   Widget other() {
@@ -2460,6 +2525,192 @@ Widget _Button(String label, Function() onPressed,
   return Row(children: [
     child,
   ]).marginOnly(left: _kContentHMargin);
+}
+
+Future<bool?> showAppLockPasswordDialog(
+  BuildContext context, {
+  required bool requireCurrent,
+}) {
+  return showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (dialogContext) => _AppLockPasswordDialog(
+      requireCurrent: requireCurrent,
+    ),
+  );
+}
+
+Future<bool?> showAppLockDisableDialog(BuildContext context) {
+  return showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (dialogContext) => const _AppLockDisableDialog(),
+  );
+}
+
+class _AppLockPasswordDialog extends StatefulWidget {
+  final bool requireCurrent;
+  const _AppLockPasswordDialog({required this.requireCurrent});
+
+  @override
+  State<_AppLockPasswordDialog> createState() =>
+      _AppLockPasswordDialogState();
+}
+
+class _AppLockPasswordDialogState extends State<_AppLockPasswordDialog> {
+  final _oldController = TextEditingController();
+  final _newController = TextEditingController();
+  final _confirmController = TextEditingController();
+  String _error = '';
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _oldController.dispose();
+    _newController.dispose();
+    _confirmController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final oldPassword = _oldController.text;
+    final newPassword = _newController.text;
+    final confirm = _confirmController.text;
+    final passwordLength = newPassword.runes.length;
+    if (passwordLength < 4 || passwordLength > 128) {
+      setState(() => _error = translate('Password must be 4-128 characters'));
+      return;
+    }
+    if (newPassword != confirm) {
+      setState(() => _error = translate('Passwords do not match'));
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    final status = AppLockNative.instance.setPassword(oldPassword, newPassword);
+    if (!mounted) return;
+    if (status == 0) {
+      Navigator.of(context).pop(true);
+      return;
+    }
+    setState(() {
+      _busy = false;
+      _error = AppLockNative.instance.statusMessage(status);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(translate(widget.requireCurrent
+          ? 'Change app lock password'
+          : 'Set app lock password')),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.requireCurrent)
+              TextField(
+                controller: _oldController,
+                obscureText: true,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: translate('Current password'),
+                ),
+              ),
+            TextField(
+              controller: _newController,
+              obscureText: true,
+              autofocus: !widget.requireCurrent,
+              decoration: InputDecoration(
+                labelText: translate('New password'),
+                helperText: translate('4-128 characters'),
+              ),
+            ),
+            TextField(
+              controller: _confirmController,
+              obscureText: true,
+              onSubmitted: (_) => _submit(),
+              decoration: InputDecoration(
+                labelText: translate('Confirm new password'),
+                errorText: _error.isEmpty ? null : _error,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
+          child: Text(translate('Cancel')),
+        ),
+        ElevatedButton(
+          onPressed: _busy ? null : _submit,
+          child: Text(translate('OK')),
+        ),
+      ],
+    );
+  }
+}
+
+class _AppLockDisableDialog extends StatefulWidget {
+  const _AppLockDisableDialog();
+
+  @override
+  State<_AppLockDisableDialog> createState() => _AppLockDisableDialogState();
+}
+
+class _AppLockDisableDialogState extends State<_AppLockDisableDialog> {
+  final _controller = TextEditingController();
+  String _error = '';
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final status = AppLockNative.instance.disable(_controller.text);
+    if (status == 0) {
+      Navigator.of(context).pop(true);
+      return;
+    }
+    setState(() => _error = AppLockNative.instance.statusMessage(status));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(translate('Turn off app lock')),
+      content: SizedBox(
+        width: 420,
+        child: TextField(
+          controller: _controller,
+          obscureText: true,
+          autofocus: true,
+          onSubmitted: (_) => _submit(),
+          decoration: InputDecoration(
+            labelText: translate('Current password'),
+            errorText: _error.isEmpty ? null : _error,
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: Text(translate('Cancel')),
+        ),
+        ElevatedButton(
+          onPressed: _submit,
+          child: Text(translate('Turn off')),
+        ),
+      ],
+    );
+  }
 }
 
 // ignore: non_constant_identifier_names

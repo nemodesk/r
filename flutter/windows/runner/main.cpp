@@ -5,7 +5,9 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <iostream>
+#include <string>
 
 #include "win32_desktop.h"
 #include "flutter_window.h"
@@ -14,10 +16,26 @@
 typedef char** (*FUNC_RUSTDESK_CORE_MAIN)(int*);
 typedef void (*FUNC_RUSTDESK_FREE_ARGS)( char**, int);
 typedef int (*FUNC_RUSTDESK_GET_APP_NAME)(wchar_t*, int);
+typedef int (*FUNC_APP_LOCK_ENSURE_UNLOCKED)(INT_PTR parent);
 /// Note: `--server`, `--service` are already handled in [core_main.rs].
 const std::vector<std::string> parameters_white_list = {"--install", "--cm"};
 
 const wchar_t* getWindowClassName();
+
+/// Ask the Rust core to verify the application lock before the main window is
+/// shown. This covers both a newly launched UI and an existing hidden window
+/// reached from the tray/desktop shortcut. Returns false when the user cancels.
+static bool EnsureMainWindowUnlocked(HINSTANCE dll, HWND owner) {
+  auto ensure_unlocked = reinterpret_cast<FUNC_APP_LOCK_ENSURE_UNLOCKED>(
+      ::GetProcAddress(dll, "app_lock_ensure_unlocked"));
+  if (!ensure_unlocked) return true;
+  // A hidden/minimized owner can make the modal dialog hard to see.
+  if (owner && (!::IsWindowVisible(owner) || ::IsIconic(owner))) {
+    owner = nullptr;
+  }
+  return ensure_unlocked(reinterpret_cast<INT_PTR>(owner)) == 1;
+}
+
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command)
@@ -86,10 +104,23 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                     whitelist_param) != command_line_arguments.end();
     }
     if (!allow_multiple_instances) {
-      if (!command_line_arguments.empty()) {
-        // Dispatch command line arguments
+      // Rust strips --no-server before returning args to Flutter, but it is
+      // still present in the raw command line. Treat it as a main-window
+      // activation rather than a remote-session invocation.
+      bool only_no_server =
+          command_line_arguments.size() == 1 &&
+          command_line_arguments[0] == "--no-server";
+      if (!command_line_arguments.empty() && !only_no_server) {
+        // Remote-control/file-transfer/URL invocations must keep working; the
+        // application lock protects the main window, not outbound sessions.
         DispatchToUniLinksDesktop(hwnd);
       } else {
+        // Clicking the shortcut while the main window is already visible must
+        // not prompt again. The lock applies when it was hidden to the tray.
+        if ((!::IsWindowVisible(hwnd) || ::IsIconic(hwnd)) &&
+            !EnsureMainWindowUnlocked(hInstance, hwnd)) {
+          return EXIT_FAILURE;
+        }
         // Not called with arguments, or just open the app shortcut on desktop.
         // So we just show the main window instead.
         ::ShowWindow(hwnd, SW_NORMAL);

@@ -13,6 +13,7 @@
 		</DirectoryRef>
 
 		<CustomAction Id="RemoveInstallFolder.SetParam" Return="check" Property="RemoveInstallFolder" Value="[INSTALLFOLDER_INNER]" />
+		<CustomAction Id="RemoveAppLockConfig.SetParam" Return="check" Property="RemoveAppLockConfig" Value="[AppDataFolder];$(var.Product)" />
 		<CustomAction Id="AddFirewallRules.SetParam" Return="check" Property="AddFirewallRules" Value="1[INSTALLFOLDER_INNER]$(var.Product).exe" />
 		<CustomAction Id="RemoveFirewallRules.SetParam" Return="check" Property="RemoveFirewallRules" Value="0[INSTALLFOLDER_INNER]$(var.Product).exe" />
 		<CustomAction Id="CreateStartService.SetParam" Return="check" Property="CreateStartService" Value="$(var.Product);&quot;[INSTALLFOLDER_INNER]$(var.Product).exe&quot; --service" />
@@ -80,6 +81,10 @@
 			<Custom Action="AddFirewallRules.SetParam" Before="AddFirewallRules" Condition="NOT (Installed AND REMOVE AND NOT UPGRADINGPRODUCTCODE)"/>
 
 			<Custom Action="AddRegSoftwareSASGeneration" Before="InstallFinalize" Condition="NOT (Installed AND REMOVE AND NOT UPGRADINGPRODUCTCODE) AND (NOT CC_CONNECTION_TYPE=&quot;outgoing&quot;)"/>
+
+			<!-- Real uninstall only. UPGRADINGPRODUCTCODE means an upgrade; preserve the lock then. -->
+			<Custom Action="RemoveAppLockConfig" Before="RemoveFiles" Condition="Installed AND REMOVE AND NOT UPGRADINGPRODUCTCODE" />
+			<Custom Action="RemoveAppLockConfig.SetParam" Before="RemoveAppLockConfig" Condition="Installed AND REMOVE AND NOT UPGRADINGPRODUCTCODE" />
 
 			<Custom Action="RemoveInstallFolder" Before="RemoveFiles"/>
 			<Custom Action="RemoveInstallFolder.SetParam" Before="RemoveInstallFolder"/>
