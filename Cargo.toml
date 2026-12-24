@@ -55,7 +55,8 @@ serde_repr = "0.1"
 cfg-if = "1.0"
 lazy_static = "1.4"
 sha2 = "0.10"
-pbkdf2 = "0.11"
+hmac = "0.12"
+pbkdf2 = { version = "0.11", default-features = false }
 repng = "0.2"
 parity-tokio-ipc = { git = "https://github.com/rustdesk-org/parity-tokio-ipc" }
 magnum-opus = { git = "https://github.com/rustdesk-org/magnum-opus" }

@@ -102,7 +102,12 @@ pub fn is_enabled() -> bool {
 
 fn hash_password(password: &str, salt: &[u8], iterations: u32) -> String {
     let mut out = [0u8; KEY_LEN];
-    pbkdf2::pbkdf2_hmac::<sha2::Sha256>(password.as_bytes(), salt, iterations, &mut out);
+    pbkdf2::pbkdf2::<hmac::Hmac<sha2::Sha256>>(
+        password.as_bytes(),
+        salt,
+        iterations,
+        &mut out,
+    );
     hex::encode(out)
 }
 
