@@ -118,9 +118,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
         // application lock protects the main window, not outbound sessions.
         DispatchToUniLinksDesktop(hwnd);
       } else {
-        // Gate only when the existing window is hidden/minimized. A tray
-        // click while the main window is already visible just focuses it.
-        if ((!::IsWindowVisible(hwnd) || ::IsIconic(hwnd)) &&
+        // A tray restore always requires the password, even if Win32 reports
+        // the window as visible (Flutter may only make it transparent or move
+        // it off-screen). Ordinary shortcut activation only gates a hidden or
+        // minimized window; focusing an already visible window stays prompt-free.
+        if ((tray_open || !::IsWindowVisible(hwnd) || ::IsIconic(hwnd)) &&
             !EnsureMainWindowUnlocked(hInstance, hwnd)) {
           return EXIT_FAILURE;
         }
