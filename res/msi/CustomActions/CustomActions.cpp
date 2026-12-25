@@ -658,49 +658,6 @@ LExit:
     return WcaFinalize(er);
 }
 
-// Record a new user-initiated installation generation. The updater binds its
-// retry guard to this value, so an uninstall/reinstall of the same package can
-// retry an update even when the old per-user config survived uninstallation.
-// Automatic updates pass AUTO_UPDATE=1 and leave the generation unchanged.
-UINT __stdcall ResetUpdateGuardGeneration(__in MSIHANDLE hInstall)
-{
-    HRESULT hr = S_OK;
-    DWORD er = ERROR_SUCCESS;
-    WcaInitialize(hInstall, "ResetUpdateGuardGeneration");
-
-    FILETIME ft{};
-    GetSystemTimeAsFileTime(&ft);
-    ULARGE_INTEGER generation{};
-    generation.LowPart = ft.dwLowDateTime;
-    generation.HighPart = ft.dwHighDateTime;
-    WCHAR value[64] = {0};
-    StringCchPrintfW(value, _countof(value), L"%llu-%lu",
-                    generation.QuadPart, GetCurrentProcessId());
-
-    // APP_NAME is intentionally fixed in core_main.rs, independently of the
-    // customizable MSI ProductName.
-    LPCWSTR subKey = L"Software\\Rust-Desk\\Update";
-    HKEY key = NULL;
-    LSTATUS status = RegCreateKeyExW(HKEY_LOCAL_MACHINE, subKey, 0, nullptr,
-                                     0, KEY_SET_VALUE | KEY_WOW64_64KEY,
-                                     nullptr, &key, nullptr);
-    if (status == ERROR_SUCCESS) {
-        status = RegSetValueExW(key, L"InstallGeneration", 0, REG_SZ,
-                                reinterpret_cast<const BYTE*>(value),
-                                static_cast<DWORD>((wcslen(value) + 1) * sizeof(WCHAR)));
-        RegCloseKey(key);
-    }
-    if (status == ERROR_SUCCESS) {
-        WcaLog(LOGMSG_STANDARD, "Install generation reset: %ls", value);
-    } else {
-        WcaLog(LOGMSG_STANDARD, "Failed to reset install generation: %lu", status);
-    }
-
-    // This is only an update retry safeguard; never fail setup over it.
-    er = ERROR_SUCCESS;
-    return WcaFinalize(er);
-}
-
 UINT __stdcall SetPropertyFromConfig(__in MSIHANDLE hInstall)
 {
     HRESULT hr = S_OK;

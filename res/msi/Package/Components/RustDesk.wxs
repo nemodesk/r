@@ -52,10 +52,6 @@
 			<Custom Action="CreateStartService" Before="InstallFinalize" Condition="(NOT (Installed AND REMOVE AND NOT UPGRADINGPRODUCTCODE)) AND (AUTO_UPDATE=&quot;1&quot; OR NOT STOP_SERVICE=&quot;&apos;Y&apos;&quot;) AND (NOT CC_CONNECTION_TYPE=&quot;outgoing&quot;)" />
 			<Custom Action="CreateStartService.SetParam" Before="CreateStartService" Condition="(NOT (Installed AND REMOVE AND NOT UPGRADINGPRODUCTCODE)) AND (AUTO_UPDATE=&quot;1&quot; OR NOT STOP_SERVICE=&quot;&apos;Y&apos;&quot;) AND (NOT CC_CONNECTION_TYPE=&quot;outgoing&quot;)" />
 
-			<!-- User-initiated install/upgrade: invalidate any stale retry guard.
-			     AUTO_UPDATE keeps the generation so failed silent installs cannot loop. -->
-			<Custom Action="ResetUpdateGuardGeneration" Before="CreateStartService" Condition="NOT AUTO_UPDATE=&quot;1&quot; AND NOT (Installed AND REMOVE AND NOT UPGRADINGPRODUCTCODE)" />
-
 			<Custom Action="CustomActionHello" Before="InstallFinalize" />
 
 			<!--Shortcut is in InstallValidate section. So we just let it be created, then try delete if stopping service.-->

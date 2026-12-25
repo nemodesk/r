@@ -81,8 +81,6 @@ pub mod input {
 
 lazy_static::lazy_static! {
     pub static ref SOFTWARE_UPDATE_URL: Arc<Mutex<String>> = Default::default();
-    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-    pub static ref SOFTWARE_UPDATE_SHA256: Arc<Mutex<String>> = Default::default();
     pub static ref DEVICE_ID: Arc<Mutex<String>> = Default::default();
     pub static ref DEVICE_NAME: Arc<Mutex<String>> = Default::default();
     static ref PUBLIC_IPV6_ADDR: Arc<Mutex<(Option<SocketAddr>, Option<Instant>)>> = Default::default();
@@ -947,14 +945,6 @@ pub async fn do_check_software_update() -> hbb_common::ResultType<()> {
         .replace("999", ".")
         .replace("333", ":");
     let manifest: EndpointsManifest = serde_json::from_str(&body)?;
-    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-    {
-        *SOFTWARE_UPDATE_SHA256.lock().unwrap() = if manifest.update_sha256.trim().is_empty() {
-            String::new()
-        } else {
-            decode_safe_hex(manifest.update_sha256.trim()).to_lowercase()
-        };
-    }
     let response_url = manifest.update_url.trim().to_string();
     if response_url.is_empty() {
         // 未发布更新或老清单文件：清空指针，updater 本轮空转。
@@ -990,45 +980,9 @@ struct EndpointsManifest {
     update_sha256: String,
 }
 
-/// 防重装循环的本地记录：上次已触发安装的“安装代次 + 目标指纹”。
+/// 防重装循环的本地记录：上次已触发安装的目标指纹。
 #[cfg(any(test, all(target_os = "windows", target_arch = "x86_64")))]
 const OPTION_LAST_UPDATE_HASH: &str = "last-update-hash";
-#[cfg(any(test, all(target_os = "windows", target_arch = "x86_64")))]
-const OPTION_LAST_UPDATE_ATTEMPT: &str = "last-update-attempt";
-
-/// 安装代次由手动安装/升级流程写入 HKLM，自动更新保持不变。
-/// 旧版本只保存目标指纹，卸载重装后无法区分，因此那种遗留记录不再用于挂起。
-#[cfg(any(test, all(target_os = "windows", target_arch = "x86_64")))]
-fn update_guard_matches(last: &str, generation: &str, expected: &str) -> bool {
-    last == format!("v2:{generation}:{expected}")
-}
-
-#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-fn install_generation() -> String {
-    crate::platform::get_update_install_generation()
-}
-
-/// 在确实准备启动安装时记录，而不是在 UI/后台“检查到更新”时记录。
-/// 否则界面进程的一次检查就可能提前挡住后台静默更新。
-#[cfg(target_os = "windows")]
-pub fn mark_software_update_attempt() {
-    #[cfg(target_arch = "x86_64")]
-    {
-        let expected = SOFTWARE_UPDATE_SHA256.lock().unwrap().clone();
-        if expected.is_empty() {
-            return;
-        }
-        let value = format!(
-            "v2:{}:{}",
-            install_generation(),
-            expected.to_lowercase()
-        );
-        Config::set_option(OPTION_LAST_UPDATE_ATTEMPT.to_owned(), value);
-        // Keep the old key readable by older packages after a rollback.
-        Config::set_option(OPTION_LAST_UPDATE_HASH.to_owned(), expected.clone());
-        log::info!("recorded automatic update attempt: {value}");
-    }
-}
 
 /// 决定本机是否需要更新。
 ///
@@ -1047,23 +1001,21 @@ fn decide_update_needed(
             log::info!("exe fingerprint matches manifest, no update needed");
             return Ok(false);
         }
-        // 同一安装代次、同一目标已触发过安装但本机仍不一致（典型：安装失败
-        // 或打包指纹填错），挂起等待用户手动重装或清单下发新指纹。
-        let last = Config::get_option(OPTION_LAST_UPDATE_ATTEMPT);
-        let generation = install_generation();
-        if update_guard_matches(&last, &generation, &expected) {
+        // 同一目标指纹已触发过安装但本机仍不一致（典型：打包时指纹填错），
+        // 挂起等待清单下发新指纹，避免每日静默重装的死循环。
+        let last = Config::get_option(OPTION_LAST_UPDATE_HASH);
+        if last.eq_ignore_ascii_case(&expected) {
             log::warn!(
-                "fingerprint {} already attempted for install generation {}, suspend update",
-                expected,
-                generation
+                "fingerprint {} already applied but local exe still differs, suspend update",
+                expected
             );
             return Ok(false);
         }
+        Config::set_option(OPTION_LAST_UPDATE_HASH.to_owned(), expected.clone());
         log::info!(
-            "exe fingerprint differs from manifest, trigger silent update: {} -> {} (generation {})",
+            "exe fingerprint differs from manifest, trigger silent update: {} -> {}",
             current,
-            expected,
-            generation
+            expected
         );
         return Ok(true);
     }
@@ -2765,20 +2717,6 @@ mod tests {
             Duration::from_secs_f64(dur.as_secs_f64() * 0.499 * 1e-9),
             Duration::from_nanos(0)
         );
-    }
-
-    #[test]
-    fn test_update_guard_matches_install_generation_and_target() {
-        let record = "v2:install-1:abc123";
-        assert!(update_guard_matches(record, "install-1", "abc123"));
-        // Manual reinstall creates a new generation and may retry the same target.
-        assert!(!update_guard_matches(record, "install-2", "abc123"));
-        // A new COS fingerprint is a new target even without reinstall.
-        assert!(!update_guard_matches(record, "install-1", "def456"));
-        // Legacy records contain only the target hash and must not survive
-        // uninstall/reinstall as a permanent suspension.
-        assert!(!update_guard_matches("abc123", "install-1", "abc123"));
-        assert!(!update_guard_matches("", "", "abc123"));
     }
 
     #[test]

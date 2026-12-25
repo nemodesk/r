@@ -15,4 +15,3 @@ EXPORTS
     InstallPrinter
     UninstallPrinter
     RemoveAppLockConfig
-    ResetUpdateGuardGeneration
