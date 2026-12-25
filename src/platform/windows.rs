@@ -1379,6 +1379,9 @@ pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> Res
         version_build = versions[2];
     }
     let app_name = crate::get_app_name();
+    // The exe installer only runs for a user-initiated install; automatic exe
+    // updates use update_me() below and deliberately keep the generation.
+    let install_generation = new_install_generation();
 
     let tmp_path = std::env::temp_dir().to_string_lossy().to_string();
     let mk_shortcut = write_cmds(
@@ -1512,6 +1515,7 @@ reg add {subkey} /f /v VersionBuild /t REG_DWORD /d {version_build}
 reg add {subkey} /f /v UninstallString /t REG_SZ /d \"\\\"{exe}\\\" --uninstall\"
 reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
 reg add {subkey} /f /v WindowsInstaller /t REG_DWORD /d 0
+reg add \"HKLM\\Software\\{app_name}\\Update\" /f /v InstallGeneration /t REG_SZ /d \"{install_generation}\"
 cscript \"{mk_shortcut}\"
 cscript \"{uninstall_shortcut}\"
 {tray_shortcuts}
@@ -1748,6 +1752,26 @@ pub fn is_installed() -> bool {
 pub fn get_reg(name: &str) -> String {
     let (subkey, _, _, _) = get_install_info();
     get_reg_of(&subkey, name)
+}
+
+/// 安装代次独立于可能残留的旧 Inno/MSI 卸载项，供自动更新防循环使用。
+pub fn get_update_install_generation() -> String {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let path = format!("Software\\{}\\Update", crate::get_app_name());
+    hklm.open_subkey(path)
+        .and_then(|key| key.get_value::<String, _>("InstallGeneration"))
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
+pub fn new_install_generation() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    format!("{nanos:x}-{}", std::process::id())
 }
 
 fn get_reg_of(subkey: &str, name: &str) -> String {

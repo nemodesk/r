@@ -202,6 +202,10 @@ fn update_new_version(is_msi: bool, version: &str, file_path: &PathBuf) {
     );
     if let Some(p) = file_path.to_str() {
         if let Some(session_id) = crate::platform::get_current_process_session_id() {
+            // Record only when an installer is actually about to be launched.
+            // A failed network check/download or temporary lack of a session
+            // must not suppress the next daily retry.
+            crate::common::mark_software_update_attempt();
             if is_msi {
                 match crate::platform::update_me_msi(p, true) {
                     Ok(_) => {
