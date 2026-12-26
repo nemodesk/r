@@ -121,7 +121,10 @@ fn check_update() -> ResultType<()> {
     #[cfg(target_os = "windows")]
     let is_msi = crate::platform::is_msi_installed()?;
     // 自动更新为内置能力，无用户开关：检查到新版本即下载并在空闲窗口静默安装。
-    if !do_check_software_update().is_ok() {
+    if !crate::hbbs_http::shared_http_runtime()
+        .block_on(do_check_software_update())
+        .is_ok()
+    {
         // ignore
         return Ok(());
     }

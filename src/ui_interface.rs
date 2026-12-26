@@ -845,8 +845,9 @@ pub fn http_request(url: String, method: String, body: Option<String>, header: S
         .lock()
         .unwrap()
         .insert(url.clone(), " ".to_owned());
-    std::thread::spawn(move || {
-        let res = match crate::http_request_sync(url.clone(), method, body, header) {
+    // 投递到共享 HTTP 运行时，复用其中的连接池/TLS 长连接；不要每次请求新建 runtime。
+    crate::hbbs_http::shared_http_runtime().spawn(async move {
+        let res = match crate::http_request_sync(url.clone(), method, body, header).await {
             Err(err) => {
                 log::error!("{}", err);
                 err.to_string()
@@ -869,11 +870,12 @@ pub fn get_async_http_status(url: String) -> Option<String> {
 #[cfg(not(feature = "flutter"))]
 pub fn post_request(url: String, body: String, header: String) {
     *ASYNC_JOB_STATUS.lock().unwrap() = " ".to_owned();
-    std::thread::spawn(move || {
-        *ASYNC_JOB_STATUS.lock().unwrap() = match crate::post_request_sync(url, body, &header) {
+    crate::hbbs_http::shared_http_runtime().spawn(async move {
+        let res = match crate::post_request_sync(url, body, &header).await {
             Err(err) => err.to_string(),
             Ok(text) => text,
         };
+        *ASYNC_JOB_STATUS.lock().unwrap() = res;
     });
 }
 

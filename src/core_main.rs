@@ -614,7 +614,9 @@ pub fn core_main() -> Option<Vec<String>> {
                             body["device_name"] = serde_json::json!(name);
                         }
                         let url = crate::ui_interface::get_api_server() + "/api/devices/cli";
-                        match crate::post_request_sync(url, body.to_string(), &header) {
+                        match crate::hbbs_http::shared_http_runtime()
+                            .block_on(crate::post_request_sync(url, body.to_string(), &header))
+                        {
                             Err(err) => println!("{}", err),
                             Ok(text) => {
                                 if text.is_empty() {

@@ -23,6 +23,26 @@ lazy_static::lazy_static! {
     // key = (TLS 类型, 是否信任非法证书, 代理配置摘要)。
     static ref ASYNC_CLIENT_CACHE: Mutex<HashMap<(u8, bool, Option<String>), AsyncClient>> =
         Mutex::new(HashMap::new());
+
+    // 全局共享的 HTTP 运行时。reqwest/hyper 的连接任务绑定在建立连接时的 runtime 上，
+    // 如果像以前那样按请求新建 current_thread runtime，函数返回时 runtime 销毁，
+    // 刚还回连接池的 keep-alive/TLS 连接也会被杀掉，下一次请求又得重新握手。
+    static ref SHARED_HTTP_RUNTIME: hbb_common::tokio::runtime::Runtime = {
+        hbb_common::tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("rd-http")
+            .enable_all()
+            .build()
+            .expect("failed to build shared http runtime")
+    };
+}
+
+/// 取全局共享的 HTTP 运行时。所有需要同步语义的 HTTP 入口（Dart HTTP 桥、
+/// 自动更新检查、CLI/2FA 等）都应投递到这里执行，保证连接池中的连接
+/// 与 runtime 生命周期一致，从而能持续复用 TCP/TLS 连接。
+#[inline]
+pub fn shared_http_runtime() -> &'static hbb_common::tokio::runtime::Runtime {
+    &SHARED_HTTP_RUNTIME
 }
 
 #[inline]
@@ -65,11 +85,12 @@ macro_rules! configure_http_client {
         // https://github.com/rustdesk/rustdesk/issues/11569
         // https://docs.rs/reqwest/latest/reqwest/struct.ClientBuilder.html#method.no_proxy
         // 空闲连接保留 60s（短于 nginx 默认 keepalive_timeout 75s，由客户端先回收，
-        // 避免复用到服务端已关闭的连接）；TCP keepalive 30s 探测移动 NAT 断连。
+        // 避免复用到服务端已关闭的连接）；TCP keepalive 10s：服务心跳空闲拍为 15s，
+        // 在两次心跳之间先发一个 keepalive 保活包，避免移动网络 NAT 回收空闲连接。
         let mut builder = $builder
             .no_proxy()
             .pool_idle_timeout(Duration::from_secs(60))
-            .tcp_keepalive(Duration::from_secs(30));
+            .tcp_keepalive(Duration::from_secs(10));
 
         match $tls_type {
             TlsType::Plain => {}

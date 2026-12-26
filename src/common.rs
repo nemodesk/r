@@ -909,11 +909,14 @@ pub fn check_software_update() {
     // 下载与静默安装由 updater 线程在无活跃连接窗口自动完成。
     // 定制版改名后 is_custom_client() 恒 true，此处不得再早退，否则 UI 侧
     // 启动检查与后台 updater 线程都会被整体跳过。
-    std::thread::spawn(move || allow_err!(do_check_software_update()));
+    std::thread::spawn(move || {
+        allow_err!(crate::hbbs_http::shared_http_runtime()
+            .block_on(do_check_software_update()));
+    });
 }
 
 // COS endpoints_v1.json 走标准 HTTPS，TLS 双栈回退（rustls 失败转 native-tls）保留。
-#[tokio::main(flavor = "current_thread")]
+// 注意：需在共享 HTTP 运行时上执行，不能按调用新建 runtime（否则无法复用连接）。
 pub async fn do_check_software_update() -> hbb_common::ResultType<()> {
     let url = hbb_common::ENDPOINTS_MANIFEST_URL;
     let proxy_conf = Config::get_socks();
@@ -1286,7 +1289,7 @@ async fn post_request_(
     }
 }
 
-#[tokio::main(flavor = "current_thread")]
+// 需在共享 HTTP 运行时上执行（不要加 #[tokio::main]，否则每次调用新建 runtime 会销毁连接池连接）。
 pub async fn post_request_sync(url: String, body: String, header: &str) -> ResultType<String> {
     post_request(url, body, header).await
 }
@@ -1400,7 +1403,7 @@ async fn get_http_response_async(
     }
 }
 
-#[tokio::main(flavor = "current_thread")]
+// 需在共享 HTTP 运行时上执行（不要加 #[tokio::main]，否则每次调用新建 runtime 会销毁连接池连接）。
 pub async fn http_request_sync(
     url: String,
     method: String,

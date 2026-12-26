@@ -10,6 +10,9 @@ export 'package:http/http.dart' show Response;
 enum HttpMethod { get, post, put, delete }
 
 class HttpService {
+  // 复用同一个 Client，避免每次请求新建连接导致无法复用 TLS 长连接。
+  static final http.Client _sharedClient = http.Client();
+
   Future<http.Response> sendRequest(
     Uri url,
     HttpMethod method, {
@@ -66,16 +69,16 @@ class HttpService {
 
     switch (method) {
       case HttpMethod.get:
-        response = await http.get(url, headers: headers);
+        response = await _sharedClient.get(url, headers: headers);
         break;
       case HttpMethod.post:
-        response = await http.post(url, headers: headers, body: body);
+        response = await _sharedClient.post(url, headers: headers, body: body);
         break;
       case HttpMethod.put:
-        response = await http.put(url, headers: headers, body: body);
+        response = await _sharedClient.put(url, headers: headers, body: body);
         break;
       case HttpMethod.delete:
-        response = await http.delete(url, headers: headers, body: body);
+        response = await _sharedClient.delete(url, headers: headers, body: body);
         break;
       default:
         throw Exception('Unsupported HTTP method');
